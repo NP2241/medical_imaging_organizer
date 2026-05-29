@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+
+# Generated / reproducible outputs
+data/organized/
+output/database/
+output/manifest/organized_file_manifest.csv
+
+# Optional local logs
+*.log

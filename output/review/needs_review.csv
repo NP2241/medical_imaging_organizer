@@ -1,0 +1,1 @@
+source_folder,SeriesInstanceUID,n_files,PatientID,StudyInstanceUID,Modality,BodyPartExamined,StudyDescription,SeriesDescription,ProtocolName,SequenceName,ImageType,Manufacturer,ManufacturerModelName,SliceThickness,Rows,Columns,inferred_series_type,confidence,needs_review,reason
