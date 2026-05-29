@@ -1,182 +1,145 @@
 # Medical Imaging Organizer Demo
 
-Interview-ready walkthrough for the UW Health Radiology medical imaging data organization proof of concept.
+This repository demonstrates a metadata-first pipeline for organizing small public CT/MR DICOM series into structured, queryable research manifests. It focuses on DICOM metadata parsing, series-level grouping, metadata-based classification, reproducible organization, and human-review routing. It does not perform diagnosis or pixel-level image interpretation.
 
----
-
-## 1. Why this prototype exists
-
-This repository was built as a **proof of concept** for a UW Health Radiology project focused on organizing large imaging datasets for downstream research — not on diagnosing disease from pixels.
-
-The target production project involves:
-
-- A large dataset of **>6,000 stroke imaging studies**
-- **CT and MR** scans from heterogeneous sources
-- **Multiple series per exam** (T1, T2, FLAIR, DWI, perfusion, CT variants, and more)
-- **Heterogeneous naming conventions** across vendors, sites, and protocols
-- Parsing **DICOM headers, NIfTI headers, and JSON sidecars**
-- Identifying and classifying **series types** from metadata
-- Organizing data systematically by **subject ID and series type**
-- Creating a **structured, queryable dataset** for research pipelines
-
-This prototype is **not diagnostic AI**. It focuses on **metadata engineering and dataset organization**: parsing headers, grouping files, classifying series from auditable rules, routing uncertain labels for human review, and publishing queryable manifests.
-
----
-
-## 2. Design decisions we made
-
-| Decision | Rationale |
-| --- | --- |
-| **Small public DICOM samples** | Reproducible for anyone who clones the repo; no confidential UW data required to demo the workflow. |
-| **Both CT and MR included** | Modality-aware classification logic is a core requirement of the target stroke dataset. |
-| **`stop_before_pixels=True`** | Header-only parsing is fast, safe, and sufficient for organization — no pixel loading needed. |
-| **Transparent rule-based classification first** | Clinical and research data organization needs **auditable** behavior before any ML assist. |
-| **Confidence + `needs_review` flags** | The classifier does not pretend to be perfect; low-confidence rows are explicitly flagged. |
-| **Symlinks for organization** | Original sample data stays untouched; organized layout is reproducible from manifests. |
-| **SQLite database** | Downstream researchers need **queryable manifests**, not just folders on disk. |
-| **Streamlit dashboard** | Lightweight human-review interface for correcting labels without editing CSVs by hand. |
-
----
-
-## 3. What data is included
-
-Two **public** DICOM sample folders are committed intentionally so the project is fully reproducible:
+## 1. Included sample data
 
 | Folder | Files | Modality | PatientID | Inferred type |
 | --- | ---: | --- | --- | --- |
 | `ct-lung-screening-nlst-series/` | 150 | CT | 112516 | `CT_LUNG_SCREENING` |
 | `mr-prostate-prostatex-series/` | 57 | MR | ProstateX-0204 | `MR_DWI` |
 
-These are **not stroke studies**, but they match the **engineering shape** of the target problem:
+These are small public DICOM samples committed for reproducibility. They are not stroke studies, but they preserve the relevant engineering structure: real DICOM headers, CT/MR modality contrast, PatientID / StudyInstanceUID / SeriesInstanceUID hierarchy, and metadata-driven series classification.
 
-- Real DICOM files with real vendor metadata
-- CT vs MR modality contrast
-- Standard **PatientID → StudyInstanceUID → SeriesInstanceUID** hierarchy
-- Metadata-based series classification from text fields and tags
+Attribution: `CITATION.txt` in each folder.
 
-See `CITATION.txt` in each folder for data attribution.
-
----
-
-## 4. What the pipeline does
+## 2. Pipeline overview
 
 ```text
-public DICOM folders
+DICOM folders
   → header-only metadata extraction
   → file-level manifest
-  → group by PatientID / StudyInstanceUID / SeriesInstanceUID
+  → PatientID / StudyInstanceUID / SeriesInstanceUID grouping
   → series-level manifest
   → metadata-based series classification
   → organized subject/study/type layout
-  → needs_review.csv
+  → review queue
   → SQLite query database
   → Streamlit review dashboard
 ```
 
-### Main outputs
+- **Header extraction** uses `pydicom.dcmread(..., stop_before_pixels=True, force=True)`.
+- **File-level manifest** stores one row per DICOM file.
+- **Series-level manifest** groups files by DICOM UID hierarchy.
+- **Classifier** assigns a canonical series label plus confidence and reason.
+- **Organization** creates a symlink layout without modifying source files.
+- **SQLite** enables downstream queries over files and series.
+- **Streamlit** provides a simple correction and review interface.
 
-| Output | Path | Committed? |
+## 3. Series classifier
+
+The classifier is a transparent metadata classifier, not a trained imaging model. It combines fields such as `Modality`, `BodyPartExamined`, `StudyDescription`, `SeriesDescription`, `ProtocolName`, `SequenceName`, and `ImageType`, then applies auditable token rules defined in `src/classify/series_type.py`.
+
+| Series | Metadata cues | Output |
 | --- | --- | --- |
-| File manifest | `output/manifest/file_manifest.csv` | Generated (run pipeline) |
-| Series manifest | `output/manifest/series_manifest.csv` | Yes (sample result) |
-| Organized manifest | `output/manifest/organized_file_manifest.csv` | Generated |
-| Review queue | `output/review/needs_review.csv` | Yes (sample result) |
-| SQLite database | `output/database/imaging_manifest.sqlite` | Generated |
-| Audit report | `output/audit/metadata_audit_report.md` | Yes |
-| Organized layout | `data/organized/{PatientID}/{StudyInstanceUID}/{type}/{SeriesInstanceUID}/` | Generated (symlinks) |
+| CT sample | `Modality=CT`, `BodyPartExamined=CHEST`, `StudyDescription=NLST-LSS` | `CT_LUNG_SCREENING`, confidence 0.85 |
+| MR sample | `Modality=MR`, `SeriesDescription=ep2d_diff_tra_DYNDIST`, `ProtocolName=ep2d_diff_tra` | `MR_DWI`, confidence 0.84 |
 
----
+Confidence is a rule-strength score, not a learned probability. Low-confidence or unknown series are routed to `output/review/needs_review.csv`. Current rules are intentionally readable and easy to modify.
 
-## 5. How well it worked on the included sample
+The rule table is structured so additional labels such as `MR_T1`, `MR_T2`, `MR_FLAIR`, `MR_ADC`, `MR_PERFUSION`, `CTA`, `NCCT`, and `CT_PERFUSION` can be added as more representative series are introduced.
 
-Measured results from the committed public data:
+## 4. Outputs
 
-| Metric | Result |
+| Output | Path | Purpose |
+| --- | --- | --- |
+| File manifest | `output/manifest/file_manifest.csv` | One row per DICOM file |
+| Series manifest | `output/manifest/series_manifest.csv` | One row per DICOM series |
+| Organized manifest | `output/manifest/organized_file_manifest.csv` | Original path plus organized path |
+| Review queue | `output/review/needs_review.csv` | Low-confidence or unknown series |
+| SQLite database | `output/database/imaging_manifest.sqlite` | Queryable `files` and `series` tables |
+| Organized layout | `data/organized/{PatientID}/{StudyInstanceUID}/{type}/{SeriesInstanceUID}/` | Reproducible symlink organization |
+
+## 5. Results on included data
+
+When the pipeline runs on the two included sample folders, it processes **207 DICOM files** across **2 patients**, **2 imaging studies**, and **2 distinct series**. In DICOM terms, a *patient* can have one or more *studies* (individual exam sessions), each study can contain one or more *series* (a consistent acquisition such as a CT chest scan or an MR diffusion sequence), and each series is made up of individual *image files* (slices or volumes). The pipeline reads only the header metadata from each file — not the pixel data — and uses standard DICOM identifiers to group and classify the data.
+
+### Inventory
+
+| Source folder | PatientID | Modality | Body part | Files in series | Canonical label |
+| --- | --- | --- | --- | ---: | --- |
+| `ct-lung-screening-nlst-series/` | 112516 | CT | CHEST | 150 | `CT_LUNG_SCREENING` |
+| `mr-prostate-prostatex-series/` | ProstateX-0204 | MR | PROSTATE | 57 | `MR_DWI` |
+
+Both series were parsed without read errors. Every file retained its original path in the manifest; organization added symlink paths under `data/organized/` without modifying the source folders.
+
+### Metadata extraction
+
+The pipeline extracted header fields needed for grouping and classification. Core identifiers and descriptive fields were present on all 207 files:
+
+| Field group | Fields | Coverage |
+| --- | --- | --- |
+| Identifiers | PatientID, StudyInstanceUID, SeriesInstanceUID | 207 / 207 (100%) |
+| Exam context | Modality, BodyPartExamined, StudyDescription, SeriesDescription | 207 / 207 (100%) |
+| Acquisition details | ImageType, Manufacturer, ManufacturerModelName, SliceThickness, Rows, Columns | 207 / 207 (100%) |
+
+MR-specific sequence fields (`ProtocolName`, `SequenceName`, `DiffusionBValue`, etc.) were populated on the 57 MR files only, as expected. The CT series did not carry those tags. Notably, `DiffusionBValue` was empty on all MR files; the MR series was still classified as `MR_DWI` from text cues in `SeriesDescription` (`ep2d_diff_tra_DYNDIST`) and `ProtocolName` (`ep2d_diff_tra`).
+
+### Classification
+
+Each series received a canonical label, a confidence score, a human-readable reason, and a review flag:
+
+| Label | Confidence | Reason | Needs review |
+| --- | ---: | --- | --- |
+| `CT_LUNG_SCREENING` | 0.85 | Matched CT lung-screening cues: `chest`, `nlst` | No |
+| `MR_DWI` | 0.84 | Matched MR diffusion cues: `diffusion`, `ep2d` | No |
+
+Both series exceeded the 0.75 review threshold, so `output/review/needs_review.csv` contains headers only and no data rows. In a larger dataset, series with weak or conflicting metadata would appear in that file for manual validation.
+
+### Organization and query outputs
+
+After classification, the pipeline produced:
+
+- **File manifest** (`output/manifest/file_manifest.csv`): 207 rows, one per DICOM file, each linked to its patient, study, series, and inferred label.
+- **Series manifest** (`output/manifest/series_manifest.csv`): 2 rows, one per series, with file counts and classification results.
+- **Organized layout** (`data/organized/`): 207 symlinks arranged as `{PatientID}/{StudyInstanceUID}/{inferred_series_type}/{SeriesInstanceUID}/`.
+- **SQLite database** (`output/database/imaging_manifest.sqlite`): `files` table with 207 rows; `series` table with 2 rows. Demo queries (series counts by type, list DWI series, files per patient) run successfully against these tables.
+
+### Validation
+
+Six unit tests cover the classifier on synthetic metadata examples (CT lung screening, MR DWI, MR FLAIR, MR T1, generic CT, and empty metadata). All passed.
+
+Taken together, these results show that the full workflow — parse headers, group by DICOM hierarchy, classify series from metadata, organize into a subject-centric layout, and publish queryable manifests — runs correctly on real DICOM data, even though the sample contains only two series.
+
+## 6. Transfer to the UW Radiology project
+
+| UW Radiology project need | Prototype coverage |
 | --- | --- |
-| Total DICOM files parsed | **207** |
-| Patients | **2** |
-| Studies | **2** |
-| Unique series | **2** |
-| Modalities | **CT, MR** |
+| Parse imaging metadata | DICOM header parsing implemented with `pydicom`; NIfTI/JSON sidecars are natural next readers |
+| CT and MR scans | Includes one CT series and one MR series |
+| Multiple series per exam | Series-level grouping implemented through `SeriesInstanceUID`; current sample has one series per study |
+| Heterogeneous naming conventions | Uses metadata token rules over fields like `SeriesDescription`, `ProtocolName`, `StudyDescription`, and `BodyPartExamined` |
+| Identify/classify series types | Implements `CT_LUNG_SCREENING` and `MR_DWI`; classifier is extensible to T1, DWI, FLAIR, perfusion, and CT variants |
+| Organize by subject ID and series type | Generates `data/organized/{PatientID}/{StudyInstanceUID}/{inferred_series_type}/{SeriesInstanceUID}/` |
+| Structured/queryable dataset | Exports CSV manifests and SQLite tables |
+| Semi-automated AI-assisted workflow | Current baseline is transparent rules; future AI assist can suggest labels for ambiguous series while retaining confidence/review controls |
+| Human review | `needs_review.csv` and Streamlit correction path support manual validation |
 
-**100% field coverage** for: PatientID, StudyInstanceUID, SeriesInstanceUID, Modality, BodyPartExamined, StudyDescription, SeriesDescription, ImageType, Manufacturer, ManufacturerModelName, SliceThickness, Rows, Columns.
+The main transfer is architectural: the prototype separates metadata extraction, classification, organization, query, and review into separate components. That makes it easier to replace the sample data with a larger internal dataset, add more labels, add NIfTI/JSON readers, and introduce AI-assisted suggestions without changing the overall workflow.
 
-**Classification results:**
+## 7. Current limitations
 
-- `CT_LUNG_SCREENING` — confidence **0.85** (cues: chest, nlst)
-- `MR_DWI` — confidence **0.84** (cues: diffusion, ep2d)
+- Only two public DICOM series are included.
+- The sample does not include a multi-sequence MR exam with T1/T2/FLAIR/perfusion together.
+- NIfTI and JSON sidecar parsing are not implemented yet.
+- No PHI/de-identification QA is implemented yet.
+- No embedding or LLM-based label suggestion is implemented yet.
+- Confidence scores are rule-based, not learned probabilities.
+- The prototype has not been stress-tested on thousands of studies.
 
-**Review queue:** `needs_review.csv` is **empty** (headers only) because both series exceeded the 0.75 confidence threshold.
+These limitations are intentional for a small proof of concept; the current repo demonstrates the core workflow before scaling the label set, file formats, and dataset size.
 
-**SQLite** (after running `create_query_db.py`):
-
-- `files` table: **207** rows
-- `series` table: **2** rows
-
-**Tests:** **6 passed**
-
-### Why this is a useful result
-
-Even with only two small public series, the project proves the **core data-engineering workflow** end to end: parse → group → classify → organize → query → review. That skeleton is what matters before touching confidential clinical data at scale.
-
----
-
-## 6. How this transfers to the UW Radiology project
-
-This prototype does **not** solve the full clinical dataset problem. It demonstrates the skeleton I would use to approach it safely: **metadata extraction, normalization, grouping, transparent classification, review routing, organization, and queryable outputs.**
-
-| UW project requirement | Prototype coverage |
-| --- | --- |
-| Parse imaging metadata | Parses DICOM headers with pydicom without loading pixels |
-| DICOM / NIfTI / JSON support | DICOM implemented; NIfTI/JSON sidecars listed as next extension |
-| Identify / classify series types | Transparent metadata rules for CT and MR; extensible to T1, DWI, FLAIR, perfusion, CTA, NCCT |
-| Organize by subject and series type | Creates `data/organized/{PatientID}/{StudyInstanceUID}/{inferred_series_type}/{SeriesInstanceUID}/` |
-| Queryable dataset | Writes CSV manifests and SQLite tables |
-| Semi-automated / AI-assisted workflow | Current version is rule-based and auditable; AI-assisted suggestions would be added for ambiguous names |
-| Human review | Low-confidence rows go to `needs_review.csv`; Streamlit allows manual review/correction |
-| Large-scale dataset | Current data is small, but structure is batch-oriented and can scale to larger folders |
-
----
-
-## 7. What this prototype does not do yet
-
-Be direct about scope:
-
-- It does **not** use the actual UW stroke dataset.
-- It does **not** diagnose stroke or interpret images.
-- It does **not** train a CNN or pixel-based classifier.
-- It does **not** yet parse NIfTI headers or JSON sidecars.
-- It does **not** yet demonstrate T1/T2/FLAIR/perfusion across a multi-sequence MR exam.
-- It does **not** yet handle thousands of studies.
-- It does **not** yet perform PHI/de-identification QA.
-- It does **not** yet use embedding or LLM-based label suggestions.
-- It uses only **two public sample series**, so ambiguous naming coverage is limited.
-
-**Why that is acceptable:** The goal of this demo is not completeness. The goal is to show the **working architecture** and the **practical engineering judgment** needed before touching confidential clinical data.
-
----
-
-## 8. Where AI assistance would fit
-
-The current pipeline intentionally starts with **transparent rules** as a baseline. AI would augment — not replace — that foundation:
-
-1. **Embeddings or LLM-assisted suggestions** for ambiguous `SeriesDescription` values
-2. **Retrieval over a curated label dictionary** (site-specific protocol names → canonical series types)
-3. **Confidence scores and human review** retained for every suggestion
-4. **Never silently relabel** low-confidence clinical research data
-5. **Log classifier reasons** for auditability
-
-Examples where AI assist would help at scale:
-
-- Ambiguous or abbreviated `SeriesDescription` strings
-- Vendor-specific protocol names (Siemens `*ep_b400t`, GE `ASSET`, etc.)
-- Missing tags (`DiffusionBValue` empty but diffusion implied by text)
-- Conflicting metadata fields across files in the same series
-- New scanner/site naming conventions not yet in rule tables
-
----
-
-## 9. Commands to reproduce
+## 8. Reproduce the pipeline
 
 ```bash
 python3 -m venv .venv
@@ -191,22 +154,4 @@ python3 -m venv .venv
 .venv/bin/streamlit run app.py
 ```
 
----
-
-## 10. Five-minute demo script
-
-Use this order in an interview or lab meeting:
-
-1. **Frame the problem** — Messy CT/MR DICOM studies need metadata organization (grouping, typing, querying) before downstream stroke or oncology research can begin. This repo shows that workflow on public sample data.
-
-2. **Show header parsing** — 207 DICOM files parsed with `stop_before_pixels=True`; no pixels loaded. Point to `output/manifest/file_manifest.csv` and the 100% UID coverage.
-
-3. **Show classification** — Open `output/manifest/series_manifest.csv`: CT lung screening (0.85) and MR DWI (0.84) with explicit `reason` strings. Rules live in `src/classify/series_type.py`.
-
-4. **Show organization and query** — Walk `data/organized/{PatientID}/...` symlink tree; run or show SQLite demo queries from `create_query_db.py` (series counts, list DWI, files per patient).
-
-5. **Show governance** — Empty `needs_review.csv` for this clean sample; explain that ambiguous series would land there. Open Streamlit for manual correction path; note future AI suggestions would remain **human-in-the-loop**.
-
----
-
-For a shorter overview, see [README.md](README.md).
+For a shorter project overview, see [README.md](README.md).
