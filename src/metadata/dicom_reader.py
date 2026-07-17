@@ -9,31 +9,80 @@ import pydicom
 from pydicom.dataset import Dataset
 
 METADATA_FIELDS = [
+    # Identifiers / grouping
     "PatientID",
     "StudyInstanceUID",
     "SeriesInstanceUID",
+    "SOPInstanceUID",
+    "AccessionNumber",
+    "StudyID",
+    "SeriesNumber",
+    "AcquisitionNumber",
+    "InstanceNumber",
+    # Exam-level description and timing
     "Modality",
     "BodyPartExamined",
     "StudyDescription",
     "SeriesDescription",
     "ProtocolName",
+    "StudyDate",
+    # Non-identifying patient covariates (age/sex/size are standard research
+    # covariates; PatientName/PatientBirthDate/ReferringPhysicianName and other
+    # direct identifiers are intentionally excluded — see manifest feedback doc)
+    "PatientSex",
+    "PatientAge",
+    "PatientWeight",
+    "PatientSize",
+    # Sequence / acquisition type (standard MR tags — also used by the classifier)
     "SequenceName",
     "ScanningSequence",
     "SequenceVariant",
     "ScanOptions",
     "MRAcquisitionType",
     "ImageType",
+    "AngioFlag",
+    "PatientPosition",
+    # Equipment
     "Manufacturer",
     "ManufacturerModelName",
+    "DeviceSerialNumber",
+    "SoftwareVersions",
+    "StationName",
+    # MR acquisition parameters
     "MagneticFieldStrength",
     "SliceThickness",
+    "SpacingBetweenSlices",
     "RepetitionTime",
     "EchoTime",
+    "EchoTrainLength",
+    "FlipAngle",
+    "NumberOfAverages",
+    "ImagingFrequency",
+    "ImagedNucleus",
+    "PercentSampling",
+    "PercentPhaseFieldOfView",
+    "PixelBandwidth",
+    "InPlanePhaseEncodingDirection",
+    "AcquisitionMatrix",
+    "ReceiveCoilName",
+    "TransmitCoilName",
+    "SAR",
     "DiffusionBValue",
     "ContrastBolusAgent",
     "NumberOfFrames",
+    # CT acquisition parameters
+    "KVP",
+    "ExposureTime",
+    "XRayTubeCurrent",
+    "Exposure",
+    "ConvolutionKernel",
+    "ReconstructionDiameter",
+    "GantryDetectorTilt",
+    # Image geometry
     "Rows",
     "Columns",
+    "PixelSpacing",
+    "SliceLocation",
 ]
 
 

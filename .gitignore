@@ -6,6 +6,8 @@ __pycache__/
 
 # Generated / reproducible outputs
 data/organized/
+data/raw/uw/*
+!data/raw/uw/.gitkeep
 output/database/
 output/manifest/organized_file_manifest.csv
 

@@ -14,11 +14,7 @@ from src.manifest.schema import (
     SERIES_MANIFEST_COLUMNS,
 )
 from src.metadata.dicom_reader import iter_dicom_files, read_dicom_metadata
-
-DEFAULT_SOURCE_FOLDERS = (
-    "ct-lung-screening-nlst-series",
-    "mr-prostate-prostatex-series",
-)
+from src.paths import discover_raw_datasets
 
 
 def _file_row(source_folder: str, meta: dict[str, Any], classification: dict[str, Any]) -> dict[str, Any]:
@@ -51,19 +47,21 @@ def _series_rep(group: pd.DataFrame) -> dict[str, Any]:
 
 def build_manifests(
     repo_root: Path,
-    source_folder_names: tuple[str, ...] = DEFAULT_SOURCE_FOLDERS,
+    datasets: list[tuple[str, Path]] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Scan source folders and return (file_df, series_df, review_df)."""
+    """Scan raw datasets and return (file_df, series_df, review_df)."""
     file_rows: list[dict[str, Any]] = []
     raw_by_series: dict[str, list[dict[str, Any]]] = {}
 
-    for folder_name in source_folder_names:
-        folder = repo_root / folder_name
+    if datasets is None:
+        datasets = discover_raw_datasets(repo_root)
+
+    for source_label, folder in datasets:
         if not folder.is_dir():
             continue
         for dcm_path in iter_dicom_files(folder):
             meta = read_dicom_metadata(dcm_path)
-            meta["source_folder"] = folder_name
+            meta["source_folder"] = source_label
             series_uid = meta.get("SeriesInstanceUID") or f"unknown-{dcm_path}"
             raw_by_series.setdefault(series_uid, []).append(meta)
 

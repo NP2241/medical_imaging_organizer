@@ -17,76 +17,9 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.classify.series_type import classify_series, metadata_text_blob  # noqa: E402
 from src.metadata.dicom_reader import METADATA_FIELDS, iter_dicom_files, read_dicom_metadata  # noqa: E402
+from src.paths import discover_raw_datasets  # noqa: E402
 
 OUTPUT_DIR = REPO_ROOT / "output" / "audit"
-
-FOLDER_HINTS = (
-    "ct",
-    "lung",
-    "nlst",
-    "mr",
-    "prostate",
-    "prostatex",
-    "series",
-)
-
-
-def discover_source_folders(search_roots: list[Path]) -> list[Path]:
-    """Find CT/MR series folders under search roots."""
-    found: dict[Path, None] = {}
-
-    for root in search_roots:
-        if not root.exists():
-            continue
-        root = root.resolve()
-
-        if root == REPO_ROOT.resolve():
-            for child in root.iterdir():
-                if not child.is_dir() or child.name.startswith("."):
-                    continue
-                name = child.name.lower()
-                if any(h in name for h in FOLDER_HINTS) and _folder_has_dicom(child):
-                    found[child] = None
-
-        if root.name == "Downloads" or "Downloads" in str(root):
-            for path in root.rglob("*"):
-                if not path.is_dir():
-                    continue
-                if path.name.startswith("."):
-                    continue
-                try:
-                    rel_depth = len(path.relative_to(root).parts)
-                except ValueError:
-                    continue
-                if rel_depth > 4:
-                    continue
-                name = path.name.lower()
-                if any(h in name for h in FOLDER_HINTS) and _folder_has_dicom(path):
-                    found[path] = None
-
-    ordered = sorted(found.keys(), key=lambda p: (p != REPO_ROOT.resolve() / p.name, str(p)))
-    unique: list[Path] = []
-    seen_labels: set[str] = set()
-    for path in ordered:
-        label = path.name
-        if label in seen_labels and REPO_ROOT.resolve() in path.parents:
-            continue
-        if label in seen_labels:
-            repo_copy = REPO_ROOT / label
-            if repo_copy in found and repo_copy not in unique:
-                continue
-        seen_labels.add(label)
-        unique.append(path)
-    return unique
-
-
-def _folder_has_dicom(folder: Path) -> bool:
-    for path in folder.rglob("*"):
-        if path.is_file() and path.suffix.lower() in {".dcm", ".dicom"}:
-            return True
-        if path.is_file() and path.suffix == "" and path.name.startswith("instance-"):
-            return True
-    return False
 
 
 def read_metadata(path: Path, source_label: str) -> dict[str, Any]:
@@ -113,26 +46,22 @@ def build_series_summary(file_df: pd.DataFrame) -> pd.DataFrame:
             "SeriesInstanceUID": series_uid,
             "n_files": len(group),
             "first_file_path": group.iloc[0]["file_path"],
-            "PatientID": rep.get("PatientID"),
-            "StudyInstanceUID": rep.get("StudyInstanceUID"),
-            "Modality": rep.get("Modality"),
-            "BodyPartExamined": rep.get("BodyPartExamined"),
-            "StudyDescription": rep.get("StudyDescription"),
-            "SeriesDescription": rep.get("SeriesDescription"),
-            "ProtocolName": rep.get("ProtocolName"),
-            "SequenceName": rep.get("SequenceName"),
-            "MRAcquisitionType": rep.get("MRAcquisitionType"),
-            "Manufacturer": rep.get("Manufacturer"),
-            "MagneticFieldStrength": rep.get("MagneticFieldStrength"),
-            "SliceThickness": rep.get("SliceThickness"),
-            "RepetitionTime": rep.get("RepetitionTime"),
-            "EchoTime": rep.get("EchoTime"),
-            "DiffusionBValue": rep.get("DiffusionBValue"),
-            "inferred_series_type": classification["inferred_series_type"],
-            "classification_confidence": classification["confidence"],
-            "needs_review": classification["needs_review"],
-            "classification_reason": classification["reason"],
         }
+        # Pull every field we extract from the header (not a hand-picked
+        # subset) so nothing gets pulled from the source and then silently
+        # dropped before it reaches this audit sheet.
+        for field in METADATA_FIELDS:
+            if field == "SeriesInstanceUID":
+                continue
+            row[field] = rep.get(field)
+        row.update(
+            {
+                "inferred_series_type": classification["inferred_series_type"],
+                "classification_confidence": classification["confidence"],
+                "needs_review": classification["needs_review"],
+                "classification_reason": classification["reason"],
+            }
+        )
         rows.append(row)
 
     return pd.DataFrame(rows)
@@ -153,7 +82,7 @@ def _field_population_stats(df: pd.DataFrame, fields: list[str]) -> list[tuple[s
 
 
 def write_report(
-    folders: list[Path],
+    datasets: list[tuple[str, Path]],
     file_df: pd.DataFrame,
     series_df: pd.DataFrame,
     out_path: Path,
@@ -161,9 +90,9 @@ def write_report(
     lines: list[str] = []
     lines.append("# DICOM Metadata Audit Report\n")
     lines.append("## Audited locations\n")
-    for folder in folders:
-        n = len(file_df[file_df["source_folder_label"] == folder.name]) if not file_df.empty else 0
-        lines.append(f"- `{folder}` — **{n}** DICOM files\n")
+    for label, folder in datasets:
+        n = len(file_df[file_df["source_folder_label"] == label]) if not file_df.empty else 0
+        lines.append(f"- `{label}` (`{folder}`) — **{n}** DICOM files\n")
 
     lines.append("\n## Inventory summary\n")
     if file_df.empty:
@@ -212,8 +141,9 @@ def write_report(
     else:
         lines.append("- No series summarized.\n")
 
-    mr_files = file_df[file_df["source_folder_label"].str.contains("prostate", case=False, na=False)]
-    ct_files = file_df[file_df["source_folder_label"].str.contains("lung|nlst|ct", case=False, na=False)]
+    mr_files = file_df[file_df["source_folder_label"].str.contains("prostate|mr-prostate", case=False, na=False)]
+    ct_files = file_df[file_df["source_folder_label"].str.contains("lung|nlst|ct-lung", case=False, na=False)]
+    uw_files = file_df[file_df["source_folder_label"].str.startswith("uw/", na=False)]
 
     lines.append("\n## MR prostate: DWI / diffusion metadata\n")
     if mr_files.empty:
@@ -230,7 +160,7 @@ def write_report(
         lines.append(
             f"- Files with diffusion-related keywords in text fields: **{diffusion_text}** / {len(mr_files)}\n"
         )
-        mr_series = series_df[series_df["source_folder_label"].str.contains("prostate", case=False, na=False)]
+        mr_series = series_df[series_df["source_folder_label"].str.contains("prostate|mr-prostate", case=False, na=False)]
         if not mr_series.empty:
             lines.append(
                 f"- Inferred MR type: **{mr_series.iloc[0]['inferred_series_type']}** "
@@ -241,7 +171,7 @@ def write_report(
     if ct_files.empty:
         lines.append("CT folder not found in audit.\n")
     else:
-        ct_series = series_df[series_df["source_folder_label"].str.contains("lung|nlst|ct", case=False, na=False)]
+        ct_series = series_df[series_df["source_folder_label"].str.contains("lung|nlst|ct-lung", case=False, na=False)]
         for field in ("BodyPartExamined", "StudyDescription", "SeriesDescription", "ProtocolName"):
             sample = ct_files[field].dropna().unique()[:3]
             lines.append(f"- `{field}` examples: {list(sample)}\n")
@@ -249,6 +179,19 @@ def write_report(
             lines.append(
                 f"- Inferred CT type: **{ct_series.iloc[0]['inferred_series_type']}** "
                 f"(confidence {ct_series.iloc[0]['classification_confidence']})\n"
+            )
+
+    lines.append("\n## UW research slice (if present)\n")
+    if uw_files.empty:
+        lines.append("No `uw/` datasets in this audit.\n")
+    else:
+        uw_series = series_df[series_df["source_folder_label"].str.startswith("uw/", na=False)]
+        lines.append(f"- **Files:** {len(uw_files)}\n")
+        lines.append(f"- **Series:** {len(uw_series)}\n")
+        for _, srow in uw_series.iterrows():
+            lines.append(
+                f"- `{srow['SeriesDescription']}` → **{srow['inferred_series_type']}** "
+                f"(confidence {srow['classification_confidence']}, needs_review={srow['needs_review']})\n"
             )
 
     lines.append("\n## What this small dataset demonstrates well\n")
@@ -310,30 +253,20 @@ def main() -> int:
         default=REPO_ROOT,
         help="Repository root (default: parent of scripts/)",
     )
-    parser.add_argument(
-        "--also-search-downloads",
-        action="store_true",
-        help="Also scan ~/Downloads for similarly named folders",
-    )
     args = parser.parse_args()
     repo_root = args.repo_root.resolve()
-    search_roots = [repo_root]
-    downloads = Path.home() / "Downloads"
-    if args.also_search_downloads and downloads not in search_roots:
-        search_roots.append(downloads)
 
-    folders = discover_source_folders(search_roots)
-    if not folders:
-        print("No DICOM source folders detected.", file=sys.stderr)
+    datasets = discover_raw_datasets(repo_root)
+    if not datasets:
+        print("No datasets found under data/raw/.", file=sys.stderr)
         return 1
 
-    print("Detected source folders:")
-    for folder in folders:
-        print(f"  - {folder}")
+    print("Detected datasets:")
+    for label, folder in datasets:
+        print(f"  - {label} ({folder})")
 
     all_rows: list[dict[str, Any]] = []
-    for folder in folders:
-        label = folder.name
+    for label, folder in datasets:
         for dcm_path in iter_dicom_files(folder):
             all_rows.append(read_metadata(dcm_path, label))
 
@@ -346,7 +279,7 @@ def main() -> int:
     file_df.to_csv(file_csv, index=False)
     series_df = build_series_summary(file_df)
     series_df.to_csv(series_csv, index=False)
-    write_report(folders, file_df, series_df, report_md)
+    write_report(datasets, file_df, series_df, report_md)
 
     print(f"\nWrote {file_csv}")
     print(f"Wrote {series_csv}")

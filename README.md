@@ -12,10 +12,12 @@ Metadata-first DICOM proof of concept for organizing radiology research datasets
 
 | Folder | Files | Type |
 | --- | ---: | --- |
-| `ct-lung-screening-nlst-series/` | 150 | CT → `CT_LUNG_SCREENING` |
-| `mr-prostate-prostatex-series/` | 57 | MR → `MR_DWI` |
+| `data/raw/public/ct-lung-screening-nlst-series/` | 150 | CT → `CT_LUNG_SCREENING` |
+| `data/raw/public/mr-prostate-prostatex-series/` | 57 | MR → `MR_DWI` |
 
-Attribution: `CITATION.txt` in each folder.
+Confidential UW slices go under `data/raw/uw/` (gitignored). See [`data/raw/README.md`](data/raw/README.md).
+
+Attribution: `CITATION.txt` in each public folder.
 
 ## Quick start
 
@@ -47,11 +49,13 @@ Sample audit report and series manifest are committed; manifests, symlinks, and 
 ## Project layout
 
 ```text
+data/raw/         Source DICOM (public/ + confidential uw/)
 scripts/          CLI entry points (audit, manifest, organize, database)
 src/              metadata, classify, manifest, organize, query modules
 tests/            classifier unit tests
 app.py            Streamlit review dashboard
 output/           audit, manifest, review, database artifacts
+papers/           research notes, proposals, and POC reports
 ```
 
 ## License
